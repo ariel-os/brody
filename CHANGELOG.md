@@ -20,6 +20,13 @@ All notable changes to `brody` are documented in this file.
   `hsm_config.toml`; the existing provided-key workflow remains the default.
 - Read HSM PINs from `HSM_PIN`, a named environment variable, or an interactive no-echo
   prompt; direct CLI and config PINs remain available for testing.
+- `sign_envelope` verifies that the `SUIT_Digest` in `SUIT_Authentication[0]` matches the
+  `suit-manifest` (key 3) before signing, as required by draft-ietf-suit-manifest-37 §8.3.
+  Supports SHA-256, SHA-384, and SHA-512. A mismatch returns the new
+  `Error::DigestMismatch` and writes no output.
+- `envelope::verify_manifest_digest` for checking the digest without signing.
+- Dependency on `sha2`.
+
 - `assets/DESIGN.md`: design documentation covering architecture, the `SUIT_Envelope`/
   `COSE_Sign1` pipeline, key handling, error model, and deliberate non-goals.
 - Doc comments for previously undocumented items in `src/main.rs` (`Args`, `parse_args`,
