@@ -34,7 +34,7 @@ pub fn sign_digest(digest_bstr: &[u8], signer: &Signer) -> Result<Vec<u8>, Error
     ciborium::ser::into_writer(&protected_header, &mut protected)
         .map_err(|e| Error::InvalidEnvelope(format!("failed to encode protected header: {e}")))?;
 
-    let signature = signer.sign(&sig_structure(&protected, digest_bstr));
+    let signature = signer.sign(&sig_structure(&protected, digest_bstr))?;
 
     let cose_sign1 = Value::Array(vec![
         Value::Bytes(protected),
