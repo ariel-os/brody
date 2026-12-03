@@ -59,7 +59,7 @@ manager-provided environment variable or the interactive prompt.
 ### Test HSM signing
 
 For testing the HSM functionality, this project uses
-[SoftHSMv2](https://github.com/softhsm/softHSMv2). 
+[SoftHSMv2](https://github.com/softhsm/softHSMv2).
 It can be installed through a package manager
 (for example, [apt](https://packages.debian.org/sid/softhsm2) or [pacman](https://archlinux.org/packages/extra/x86_64/softhsm/)).
 It can also be built directly from the [repository](https://github.com/softhsm/softHSMv2#building-from-the-repository).
@@ -122,6 +122,15 @@ cargo run -- \
   --hsm-config hsm_config.toml
 ```
 
+### Verifying signatures (`verify` feature)
+
+With the opt-in `verify` feature enabled, `brody` can also verify the `COSE_Sign1`
+signature of a signed SUIT manifest using a PEM-encoded ECDSA public key (P-256 or P-384):
+
+```
+cargo run --features verify -- verify path/to/manifest path/to/pubkey.pem
+```
+
 ## Library usage
 
 `brody` is also a library, so it can be used as a dependency by other Rust projects
@@ -132,6 +141,12 @@ use brody::{Algorithm, Signer};
 
 let signer = Signer::from_pem(pem_str, Algorithm::Es256)?;
 let signed_envelope = brody::sign_envelope(&envelope_bytes, &signer)?;
+```
+
+With the `verify` feature enabled:
+
+```rust
+brody::verify_envelope_pem(&signed_envelope, pub_key_pem)?;
 ```
 
 `sign_envelope` is the high-level entry point: it extracts the existing `SUIT_Digest`,
