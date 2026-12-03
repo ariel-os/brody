@@ -1,6 +1,7 @@
 //! Parses/patches the top-level `SUIT_Envelope` CBOR map, independent of taylor's crate.
 
 use ciborium::value::Value;
+use ciborium_ll::{Decoder, Header};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::error::Error;
@@ -156,96 +157,131 @@ fn hash_with(alg_id: i64, data: &[u8]) -> Result<Vec<u8>, Error> {
 /// including its CBOR header, since that is what `SUIT_Digest` covers. Re-encoding the
 /// decoded value could change the header, so the raw slice is located and borrowed instead.
 fn manifest_bstr_bytes(bytes: &[u8]) -> Result<&[u8], Error> {
-    let (mut major, mut pair_count, mut pos) = read_head(bytes, 0)?;
-    while major == 6 {
-        // Skip tags wrapping the envelope
-        (major, pair_count, pos) = read_head(bytes, pos)?;
+    let (mut header, mut pos) = read_header(bytes, 0)?;
+    // Skip tags wrapping the envelope, e.g. #6.107.
+    while matches!(header, Header::Tag(_)) {
+        (header, pos) = read_header(bytes, pos)?;
     }
-    if major != 5 {
+    // `None` means an indefinite-length map, which is terminated by a break.
+    let Header::Map(mut remaining) = header else {
         return Err(Error::InvalidEnvelope(
             "top-level CBOR item is not a map".into(),
         ));
-    }
+    };
 
-    for _ in 0..pair_count {
-        let (key_major, key_arg, _) = read_head(bytes, pos)?;
+    while remaining != Some(0) {
+        let (key, _) = read_header(bytes, pos)?;
+        if remaining.is_none() && key == Header::Break {
+            break;
+        }
+        remaining = remaining.map(|n| n - 1);
+
         let value_start = skip_item(bytes, pos)?;
-        if key_major == 0 && key_arg == SUIT_MANIFEST {
-            let (value_major, len, content_start) = read_head(bytes, value_start)?;
-            if value_major != 2 {
+        let value_end = skip_item(bytes, value_start)?;
+        if key == Header::Positive(SUIT_MANIFEST) {
+            let (value, _) = read_header(bytes, value_start)?;
+            if !matches!(value, Header::Bytes(_)) {
                 return Err(Error::InvalidEnvelope(
                     "suit-manifest (key 3) is not a bstr".into(),
                 ));
             }
-            let end = end_offset(bytes, content_start, len)?;
-            return Ok(&bytes[value_start..end]);
+            return Ok(&bytes[value_start..value_end]);
         }
-        pos = skip_item(bytes, value_start)?;
+        pos = value_end;
     }
     Err(Error::InvalidEnvelope(
         "missing suit-manifest (key 3)".into(),
     ))
 }
 
-/// Reads the initial byte and argument of the CBOR data item at `pos`. Returns the major
-/// type, the argument, and the offset of the first byte after the item head.
-fn read_head(bytes: &[u8], pos: usize) -> Result<(u8, u64, usize), Error> {
-    let initial = *bytes.get(pos).ok_or_else(truncated)?;
-    let info = initial & 0x1f;
-    let extra = match info {
-        0..=23 => 0,
-        24 => 1,
-        25 => 2,
-        26 => 4,
-        27 => 8,
-        _ => {
-            return Err(Error::InvalidEnvelope(
-                "indefinite-length and reserved CBOR encodings are not supported".into(),
-            ));
+/// Reads the header of the CBOR data item at `pos`. Returns it together with the offset of
+/// the first byte after the header.
+fn read_header(bytes: &[u8], pos: usize) -> Result<(Header, usize), Error> {
+    let rest = bytes.get(pos..).ok_or_else(truncated)?;
+    let mut decoder = Decoder::from(rest);
+    let header = decoder.pull().map_err(|e| match e {
+        ciborium_ll::Error::Io(_) => truncated(),
+        ciborium_ll::Error::Syntax(_) => {
+            Error::InvalidEnvelope("malformed CBOR item header".into())
         }
-    };
-    let head_end = pos + 1 + extra;
-    let arg_bytes = bytes.get(pos + 1..head_end).ok_or_else(truncated)?;
-    let arg = if extra == 0 {
-        u64::from(info)
-    } else {
-        arg_bytes
-            .iter()
-            .fold(0u64, |acc, b| (acc << 8) | u64::from(*b))
-    };
-    Ok((initial >> 5, arg, head_end))
+    })?;
+    Ok((header, pos + decoder.offset()))
+}
+
+/// A container whose children are still being skipped by [`skip_item`].
+enum Open {
+    /// Definite-length container (or tag) with this many child items left.
+    Definite(usize),
+    /// Indefinite-length container or segmented string, closed by a break.
+    Indefinite,
 }
 
 /// Returns the offset just past the CBOR data item starting at `start`, without decoding it.
+/// Iterative, so deeply nested input cannot overflow the stack.
 fn skip_item(bytes: &[u8], start: usize) -> Result<usize, Error> {
-    // Items still to skip. Each iteration consumes at least one byte, so saturating counts
-    // cannot loop forever on truncated input: `read_head` eventually fails.
-    let mut pending: u64 = 1;
+    let mut open: Vec<Open> = Vec::new();
     let mut pos = start;
-    while pending > 0 {
-        let (major, arg, body) = read_head(bytes, pos)?;
+    // Every iteration consumes at least one byte, so truncated input ends in an error.
+    loop {
+        let (header, body) = read_header(bytes, pos)?;
         pos = body;
-        pending -= 1;
-        match major {
-            // byte string | text string
-            2 | 3 => pos = end_offset(bytes, body, arg)?,
-            // array
-            4 => pending = pending.saturating_add(arg),
-            // map
-            5 => pending = pending.saturating_add(arg.saturating_mul(2)),
-            // tag
-            6 => pending = pending.saturating_add(1),
-            _ => {}
+        let mut complete = match header {
+            Header::Bytes(Some(len)) | Header::Text(Some(len)) => {
+                pos = end_offset(bytes, pos, len)?;
+                true
+            }
+            Header::Bytes(None) | Header::Text(None) | Header::Array(None) | Header::Map(None) => {
+                open.push(Open::Indefinite);
+                false
+            }
+            Header::Array(Some(children)) => open_definite(&mut open, children),
+            Header::Map(Some(pairs)) => {
+                open_definite(&mut open, pairs.checked_mul(2).ok_or_else(truncated)?)
+            }
+            Header::Tag(_) => open_definite(&mut open, 1),
+            Header::Break => {
+                if !matches!(open.pop(), Some(Open::Indefinite)) {
+                    return Err(Error::InvalidEnvelope("unexpected CBOR break".into()));
+                }
+                true
+            }
+            Header::Positive(_) | Header::Negative(_) | Header::Float(_) | Header::Simple(_) => {
+                true
+            }
+        };
+
+        // A finished item counts towards its parent, which may finish in turn.
+        while complete {
+            match open.last_mut() {
+                None => return Ok(pos),
+                Some(Open::Definite(left)) => {
+                    *left -= 1;
+                    if *left == 0 {
+                        open.pop();
+                    } else {
+                        complete = false;
+                    }
+                }
+                Some(Open::Indefinite) => complete = false,
+            }
         }
     }
-    Ok(pos)
+}
+
+/// Opens a definite-length container with `children` items. Returns whether it is already
+/// complete, i.e. empty.
+fn open_definite(open: &mut Vec<Open>, children: usize) -> bool {
+    if children == 0 {
+        return true;
+    }
+    open.push(Open::Definite(children));
+    false
 }
 
 /// Returns the offset `len` bytes after `start`, or an error if that runs past `bytes`.
-fn end_offset(bytes: &[u8], start: usize, len: u64) -> Result<usize, Error> {
-    usize::try_from(len)
-        .ok()
-        .and_then(|len| start.checked_add(len))
+fn end_offset(bytes: &[u8], start: usize, len: usize) -> Result<usize, Error> {
+    start
+        .checked_add(len)
         .filter(|end| *end <= bytes.len())
         .ok_or_else(truncated)
 }
@@ -409,9 +445,9 @@ mod tests {
         let mut manifest_bstr = Vec::new();
         ciborium::ser::into_writer(&Value::Bytes(manifest.to_vec()), &mut manifest_bstr).unwrap();
         let digest = match alg {
-            -16 => Sha256::digest(&manifest_bstr).to_vec(),
-            -43 => Sha384::digest(&manifest_bstr).to_vec(),
-            -44 => Sha512::digest(&manifest_bstr).to_vec(),
+            COSE_ALG_SHA_256 => Sha256::digest(&manifest_bstr).to_vec(),
+            COSE_ALG_SHA_384 => Sha384::digest(&manifest_bstr).to_vec(),
+            COSE_ALG_SHA_512 => Sha512::digest(&manifest_bstr).to_vec(),
             other => panic!("test helper does not support alg {other}"),
         };
         let suit_digest = Value::Array(vec![Value::from(alg), Value::Bytes(digest)]);
@@ -437,10 +473,42 @@ mod tests {
     }
 
     #[test]
+    fn manifest_bstr_bytes_handles_indefinite_length_items() {
+        // Indefinite-length byte string used as the value of key 3.
+        let manifest = [0x5f, 0x41, b'a', 0x42, b'b', b'c', 0xff];
+
+        // Indefinite-length map:
+        //   1 -> nested structure to skip
+        //   3 -> manifest
+        let mut envelope = vec![0xbf, 0x01, 0x9f, 0xa1, 0x01, 0x02, 0xff, 0x03];
+        envelope.extend_from_slice(&manifest);
+        envelope.push(0xff); // End of outer map. 
+
+        // Return the encoded value of key 3.
+        assert_eq!(manifest_bstr_bytes(&envelope).unwrap(), &manifest);
+    }
+
+    #[test]
+    fn manifest_bstr_bytes_rejects_malformed_input() {
+        // Not a map.
+        assert!(manifest_bstr_bytes(&[0x01]).is_err());
+        // Key 3 holds a text string instead of a bstr.
+        assert!(manifest_bstr_bytes(&[0xa1, 0x03, 0x61, b'a']).is_err());
+        // Key 3 is missing.
+        assert!(manifest_bstr_bytes(&[0xa1, 0x02, 0x41, 0xaa]).is_err());
+        // Stray break inside a definite-length map.
+        assert!(manifest_bstr_bytes(&[0xa1, 0x01, 0xff]).is_err());
+        // Reserved additional information (0x1c).
+        assert!(manifest_bstr_bytes(&[0xa1, 0x1c]).is_err());
+        // Truncated bstr body for key 3.
+        assert!(manifest_bstr_bytes(&[0xa1, 0x03, 0x44, 0x01]).is_err());
+    }
+
+    #[test]
     fn verify_manifest_digest_accepts_matching_digest_for_each_alg() {
         let manifest = b"manifest-for-digest-check";
         let envelope = build_envelope(&[], manifest);
-        for alg in [-16, -43, -44] {
+        for alg in [COSE_ALG_SHA_256, COSE_ALG_SHA_384, COSE_ALG_SHA_512] {
             let digest = suit_digest_for(alg, manifest);
             verify_manifest_digest(&envelope, &digest)
                 .unwrap_or_else(|e| panic!("alg {alg} should verify: {e}"));
@@ -450,7 +518,7 @@ mod tests {
     #[test]
     fn verify_manifest_digest_rejects_mismatch() {
         let envelope = build_envelope(&[], b"tampered-manifest");
-        let digest = suit_digest_for(-16, b"original-manifest");
+        let digest = suit_digest_for(COSE_ALG_SHA_256, b"original-manifest");
         let err = verify_manifest_digest(&envelope, &digest).unwrap_err();
         assert!(matches!(err, Error::DigestMismatch(_)), "got {err:?}");
     }

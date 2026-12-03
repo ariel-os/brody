@@ -25,7 +25,7 @@ All notable changes to `brody` are documented in this file.
   Supports SHA-256, SHA-384, and SHA-512. A mismatch returns the new
   `Error::DigestMismatch` and writes no output.
 - `envelope::verify_manifest_digest` for checking the digest without signing.
-- Dependency on `sha2`.
+- Dependencies on `sha2` and `ciborium-ll` (already part of `ciborium`'s dependency tree).
 
 - `assets/DESIGN.md`: design documentation covering architecture, the `SUIT_Envelope`/
   `COSE_Sign1` pipeline, key handling, error model, and deliberate non-goals.

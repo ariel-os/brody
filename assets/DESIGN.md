@@ -49,7 +49,10 @@ Before signing, brody verifies that the digest matches the manifest, as required
 [SUIT manifest specification](https://www.ietf.org/archive/id/draft-ietf-suit-manifest-37.html#section-8.3).
 The digest in element `0` of the `suit-authentication-wrapper` is parsed as a `SUIT_Digest`
 (`[alg_id, digest_bytes, *ext]`), and the digest is recomputed over the raw bytes of key `3`,
-including its CBOR bstr header, as they appear in the input. Only SHA-256 (`-16`), SHA-384
+including its CBOR bstr header, as they appear in the input. `ciborium::Value` does not
+preserve the original encoding (e.g. a non-minimal bstr header), so key `3` is located with
+the low-level `ciborium-ll` `Decoder`, which also handles indefinite-length items. Only
+SHA-256 (`-16`), SHA-384
 (`-43`), and SHA-512 (`-44`) are supported. A mismatch, an unsupported algorithm, or a
 malformed `SUIT_Digest` is an error, and nothing is signed.
 
