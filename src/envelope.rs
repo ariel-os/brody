@@ -482,7 +482,7 @@ mod tests {
         //   3 -> manifest
         let mut envelope = vec![0xbf, 0x01, 0x9f, 0xa1, 0x01, 0x02, 0xff, 0x03];
         envelope.extend_from_slice(&manifest);
-        envelope.push(0xff); // End of outer map. 
+        envelope.push(0xff); // End of outer map.
 
         // Return the encoded value of key 3.
         assert_eq!(manifest_bstr_bytes(&envelope).unwrap(), &manifest);
