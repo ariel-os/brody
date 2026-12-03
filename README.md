@@ -59,7 +59,7 @@ manager-provided environment variable or the interactive prompt.
 ### Test HSM signing
 
 For testing the HSM functionality, this project uses
-[SoftHSMv2](https://github.com/softhsm/softHSMv2). 
+[SoftHSMv2](https://github.com/softhsm/softHSMv2).
 It can be installed through a package manager
 (for example, [apt](https://packages.debian.org/sid/softhsm2) or [pacman](https://archlinux.org/packages/extra/x86_64/softhsm/)).
 It can also be built directly from the [repository](https://github.com/softhsm/softHSMv2#building-from-the-repository).
