@@ -59,7 +59,7 @@ manager-provided environment variable or the interactive prompt.
 ### Test HSM signing
 
 For testing the HSM functionality, this project uses
-[SoftHSMv2](https://github.com/softhsm/softHSMv2). 
+[SoftHSMv2](https://github.com/softhsm/softHSMv2).
 It can be installed through a package manager
 (for example, [apt](https://packages.debian.org/sid/softhsm2) or [pacman](https://archlinux.org/packages/extra/x86_64/softhsm/)).
 It can also be built directly from the [repository](https://github.com/softhsm/softHSMv2#building-from-the-repository).
@@ -135,9 +135,10 @@ let signed_envelope = brody::sign_envelope(&envelope_bytes, &signer)?;
 ```
 
 `sign_envelope` is the high-level entry point: it extracts the existing `SUIT_Digest`,
-signs it, and appends a `COSE_Sign1_Tagged` authentication block. The `cose`, `envelope`,
-and `keys` modules are also public for callers that need finer-grained control over
-individual steps of the pipeline.
+verifies it against the manifest (key `3`), signs it, and appends a `COSE_Sign1_Tagged`
+authentication block. It returns an error and signs nothing if the digest does not match.
+The `cose`, `envelope`, and `keys` modules are also public for callers that need
+finer-grained control over individual steps of the pipeline.
 
 For HSM signing from Rust, `Signer::from_hsm` takes the module path, an `HsmCredentials`
 value containing a `secrecy::SecretString` PIN and the token/key identifiers, and the algorithm.
