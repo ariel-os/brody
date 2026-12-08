@@ -7,7 +7,7 @@ use std::fmt;
 pub enum Error {
     /// The input bytes are not a well-formed `SUIT_Envelope` CBOR map.
     InvalidEnvelope(String),
-    /// The `SUIT_Digest` in the envelope does not match the manifest at key 3.
+    /// The `SUIT_Digest` in the envelope does not match the calculated from suit-manifest.
     DigestMismatch(String),
     /// The supplied key could not be parsed or doesn't match the requested algorithm.
     InvalidKey(String),
