@@ -14,7 +14,7 @@ pub use error::Error;
 pub use keys::{Algorithm, HsmCredentials, Signer};
 
 /// Signs `envelope_bytes` (a full `SUIT_Envelope` CBOR blob) with `signer`: extracts the
-/// existing `SUIT_Digest`, verifies it against the manifest at key 3, signs it, and appends a
+/// existing `SUIT_Digest`, verifies it against the calculated one from suit-manifest, signs it, and appends a
 /// new `COSE_Sign1_Tagged` authentication block, returning the re-encoded envelope bytes.
 /// Nothing is signed if the digest does not match the manifest.
 pub fn sign_envelope(envelope_bytes: &[u8], signer: &Signer) -> Result<Vec<u8>, Error> {
