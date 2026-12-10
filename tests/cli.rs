@@ -4,7 +4,9 @@
 use std::{fs, process::Command};
 
 use ciborium::value::Value;
+use p256::pkcs8::DecodePrivateKey;
 use sha2::{Digest, Sha256};
+use signature::Verifier;
 
 // Throwaway P-256 test key (PKCS8 PEM), generated solely for this test via:
 // `openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt`
@@ -12,6 +14,15 @@ const ES256_PKCS8_PEM: &str = "-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgmszCRujRlOLiEywZ
 h5wBh+Hzz3S/N9v/isf0zgmnbh2hRANCAAQ00s4XENy+WZ5ISICdRcSuwCaQ1WUA
 WXSFBkWRMYSvj7UfvonsDFML67YB2F6MR5LrF+FGHh7yFSCekjzRCwQ5
+-----END PRIVATE KEY-----";
+
+// Throwaway P-384 test key (PKCS8 PEM), generated solely for these tests via:
+// `openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt`
+const ES384_PKCS8_PEM: &str = "-----BEGIN PRIVATE KEY-----
+MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDDc6n3cQcnvjGgYfof7
+d3Vw278SpRBcyffiJstQDLM8D5Lz25TRU6oLE/7n3V04tyahZANiAASLFpnYpkzx
+pKQELulH6b4ROlsHPP12tVBNOhNUPn0AMlR18qJqG/VhDiTHy12cpzTn7Fb1NmbM
+001mH2Jpsd9pmZCnXN7waUX7aGPUBYM3Wwz3Um/FSQS+s6yO+v/rhDE=
 -----END PRIVATE KEY-----";
 
 /// Returns a unique path under the OS temp dir for this test run.
@@ -53,7 +64,21 @@ fn build_test_envelope(digest: &[u8], manifest: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn signs_envelope_end_to_end() {
+fn signs_envelope_with_default_es384() {
+    signs_envelope_end_to_end(ES384_PKCS8_PEM, None, -35);
+}
+
+#[test]
+fn signs_envelope_with_explicit_es384() {
+    signs_envelope_end_to_end(ES384_PKCS8_PEM, Some("es384"), -35);
+}
+
+#[test]
+fn signs_envelope_with_explicit_es256() {
+    signs_envelope_end_to_end(ES256_PKCS8_PEM, Some("es256"), -7);
+}
+
+fn signs_envelope_end_to_end(pem: &str, algorithm: Option<&str>, alg_id: i64) {
     let manifest = b"fixed-manifest-bytes-must-stay-untouched".to_vec();
     let digest = suit_digest_bstr(&manifest);
     let envelope_bytes = build_test_envelope(&digest, &manifest);
@@ -62,23 +87,23 @@ fn signs_envelope_end_to_end() {
     let output_path = temp_path("output.cbor");
     let key_path = temp_path("key.pem");
     fs::write(&input_path, &envelope_bytes).unwrap();
-    fs::write(&key_path, ES256_PKCS8_PEM).unwrap();
+    fs::write(&key_path, pem).unwrap();
 
-    let status = Command::new(env!("CARGO_BIN_EXE_brody"))
-        .args([
-            "--input",
-            input_path.to_str().unwrap(),
-            "--output",
-            output_path.to_str().unwrap(),
-            "--alg",
-            "es256",
-            "--key-source",
-            "provided",
-            "--key",
-            key_path.to_str().unwrap(),
-        ])
-        .status()
-        .expect("failed to run brody binary");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_brody"));
+    command.args([
+        "--input",
+        input_path.to_str().unwrap(),
+        "--output",
+        output_path.to_str().unwrap(),
+        "--key-source",
+        "provided",
+        "--key",
+        key_path.to_str().unwrap(),
+    ]);
+    if let Some(algorithm) = algorithm {
+        command.args(["--alg", algorithm]);
+    }
+    let status = command.status().expect("failed to run brody binary");
     assert!(status.success());
 
     let signed_bytes = fs::read(&output_path).unwrap();
@@ -107,16 +132,59 @@ fn signs_envelope_end_to_end() {
         2,
         "expected original digest + one appended auth block"
     );
-    assert_eq!(elements[0], Value::Bytes(digest));
+    assert_eq!(elements[0], Value::Bytes(digest.clone()));
 
     let block_bytes = match &elements[1] {
         Value::Bytes(b) => b.clone(),
         other => panic!("expected bstr, got {other:?}"),
     };
     let tagged: Value = ciborium::de::from_reader(block_bytes.as_slice()).unwrap();
-    match tagged {
-        Value::Tag(18, _) => {}
+    let cose = match tagged {
+        Value::Tag(18, cose) => match *cose {
+            Value::Array(elements) => elements,
+            other => panic!("expected COSE_Sign1 array, got {other:?}"),
+        },
         other => panic!("expected COSE_Sign1_Tagged (#6.18), got {other:?}"),
+    };
+    assert_eq!(cose.len(), 4);
+    let protected = match &cose[0] {
+        Value::Bytes(bytes) => bytes,
+        other => panic!("expected protected header bstr, got {other:?}"),
+    };
+    let header: Value = ciborium::de::from_reader(protected.as_slice()).unwrap();
+    assert_eq!(
+        header,
+        Value::Map(vec![(Value::from(1i64), Value::from(alg_id))])
+    );
+    assert_eq!(cose[2], Value::Null);
+    let signature = match &cose[3] {
+        Value::Bytes(bytes) => bytes,
+        other => panic!("expected signature bstr, got {other:?}"),
+    };
+    let structure = Value::Array(vec![
+        Value::Text("Signature1".into()),
+        Value::Bytes(protected.clone()),
+        Value::Bytes(Vec::new()),
+        Value::Bytes(digest),
+    ]);
+    let mut signed_data = Vec::new();
+    ciborium::ser::into_writer(&structure, &mut signed_data).unwrap();
+    match alg_id {
+        -35 => {
+            let key = p384::ecdsa::SigningKey::from_pkcs8_pem(pem).unwrap();
+            let signature = p384::ecdsa::Signature::from_slice(signature).unwrap();
+            key.verifying_key()
+                .verify(&signed_data, &signature)
+                .unwrap();
+        }
+        -7 => {
+            let key = p256::ecdsa::SigningKey::from_pkcs8_pem(pem).unwrap();
+            let signature = p256::ecdsa::Signature::from_slice(signature).unwrap();
+            key.verifying_key()
+                .verify(&signed_data, &signature)
+                .unwrap();
+        }
+        other => panic!("unexpected algorithm {other}"),
     }
 
     let manifest_value = map
@@ -129,6 +197,38 @@ fn signs_envelope_end_to_end() {
     let _ = fs::remove_file(&input_path);
     let _ = fs::remove_file(&output_path);
     let _ = fs::remove_file(&key_path);
+}
+
+#[test]
+fn default_es384_rejects_p256_key() {
+    let input_path = temp_path("wrong-curve-input.cbor");
+    let output_path = temp_path("wrong-curve-output.cbor");
+    let key_path = temp_path("wrong-curve-key.pem");
+    let manifest = b"manifest";
+    fs::write(
+        &input_path,
+        build_test_envelope(&suit_digest_bstr(manifest), manifest),
+    )
+    .unwrap();
+    fs::write(&key_path, ES256_PKCS8_PEM).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_brody"))
+        .args([
+            "--input",
+            input_path.to_str().unwrap(),
+            "--output",
+            output_path.to_str().unwrap(),
+            "--key",
+            key_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to run brody binary");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("P-384"));
+    assert!(!output_path.exists());
+
+    fs::remove_file(input_path).unwrap();
+    fs::remove_file(key_path).unwrap();
 }
 
 #[test]

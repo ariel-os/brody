@@ -14,6 +14,11 @@ All notable changes to `brody` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- The CLI defaults to ES384 when `--alg` is omitted. ES256 remains available via
+  `--alg es256`, but ES384 is recommended.
+
 ### Added
 
 - PKCS#11 HSM signing via `--key-source hsm`, configurable through CLI arguments or
