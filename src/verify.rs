@@ -235,6 +235,7 @@ mod tests {
     use super::*;
     use crate::{Algorithm, Signer, sign_envelope};
     use p256::pkcs8::EncodePublicKey as _;
+    use sha2::{Digest, Sha256};
 
     // Throwaway P-256 test key (PKCS8 PEM).
     const ES256_PKCS8_PEM: &str = "-----BEGIN PRIVATE KEY-----
@@ -279,11 +280,23 @@ pKQELulH6b4ROlsHPP12tVBNOhNUPn0AMlR18qJqG/VhDiTHy12cpzTn7Fb1NmbM
         out
     }
 
+    fn suit_digest_bstr(manifest: &[u8]) -> Vec<u8> {
+        let mut manifest_bstr = Vec::new();
+        ciborium::ser::into_writer(&Value::Bytes(manifest.to_vec()), &mut manifest_bstr).unwrap();
+        let digest = Sha256::digest(&manifest_bstr);
+        let suit_digest = Value::Array(vec![Value::from(-16i64), Value::Bytes(digest.to_vec())]);
+        let mut out = Vec::new();
+        ciborium::ser::into_writer(&suit_digest, &mut out).unwrap();
+        out
+    }
+
     #[test]
     fn verifies_es256_signed_envelope() {
         let signer = Signer::from_pem(ES256_PKCS8_PEM, Algorithm::Es256).unwrap();
         let pub_pem = pub_pem_from_signer(&signer);
-        let envelope = build_test_envelope(b"es256-digest", b"manifest");
+        let manifest = b"manifest";
+        let digest = suit_digest_bstr(manifest);
+        let envelope = build_test_envelope(&digest, manifest);
         let signed = sign_envelope(&envelope, &signer).unwrap();
 
         verify_envelope_pem(&signed, &pub_pem).unwrap();
@@ -293,7 +306,9 @@ pKQELulH6b4ROlsHPP12tVBNOhNUPn0AMlR18qJqG/VhDiTHy12cpzTn7Fb1NmbM
     fn verifies_es384_signed_envelope() {
         let signer = Signer::from_pem(ES384_PKCS8_PEM, Algorithm::Es384).unwrap();
         let pub_pem = pub_pem_from_signer(&signer);
-        let envelope = build_test_envelope(b"es384-digest", b"manifest");
+        let manifest = b"manifest";
+        let digest = suit_digest_bstr(manifest);
+        let envelope = build_test_envelope(&digest, manifest);
         let signed = sign_envelope(&envelope, &signer).unwrap();
 
         verify_envelope_pem(&signed, &pub_pem).unwrap();
@@ -305,7 +320,9 @@ pKQELulH6b4ROlsHPP12tVBNOhNUPn0AMlR18qJqG/VhDiTHy12cpzTn7Fb1NmbM
         let es384_signer = Signer::from_pem(ES384_PKCS8_PEM, Algorithm::Es384).unwrap();
         let wrong_pub_pem = pub_pem_from_signer(&es384_signer);
 
-        let envelope = build_test_envelope(b"digest", b"manifest");
+        let manifest = b"manifest";
+        let digest = suit_digest_bstr(manifest);
+        let envelope = build_test_envelope(&digest, manifest);
         let signed = sign_envelope(&envelope, &es256_signer).unwrap();
 
         assert!(matches!(
@@ -318,7 +335,9 @@ pKQELulH6b4ROlsHPP12tVBNOhNUPn0AMlR18qJqG/VhDiTHy12cpzTn7Fb1NmbM
     fn rejects_unsigned_envelope() {
         let signer = Signer::from_pem(ES256_PKCS8_PEM, Algorithm::Es256).unwrap();
         let pub_pem = pub_pem_from_signer(&signer);
-        let unsigned = build_test_envelope(b"digest", b"manifest");
+        let manifest = b"manifest";
+        let digest = suit_digest_bstr(manifest);
+        let unsigned = build_test_envelope(&digest, manifest);
 
         assert!(matches!(
             verify_envelope_pem(&unsigned, &pub_pem),
@@ -330,7 +349,9 @@ pKQELulH6b4ROlsHPP12tVBNOhNUPn0AMlR18qJqG/VhDiTHy12cpzTn7Fb1NmbM
     fn rejects_tampered_signature() {
         let signer = Signer::from_pem(ES256_PKCS8_PEM, Algorithm::Es256).unwrap();
         let pub_pem = pub_pem_from_signer(&signer);
-        let envelope = build_test_envelope(b"digest", b"manifest");
+        let manifest = b"manifest";
+        let digest = suit_digest_bstr(manifest);
+        let envelope = build_test_envelope(&digest, manifest);
         let mut signed = sign_envelope(&envelope, &signer).unwrap();
 
         // Flip a byte inside the authentication wrapper's signature region.
@@ -358,7 +379,9 @@ pKQELulH6b4ROlsHPP12tVBNOhNUPn0AMlR18qJqG/VhDiTHy12cpzTn7Fb1NmbM
         let es384_signer = Signer::from_pem(ES384_PKCS8_PEM, Algorithm::Es384).unwrap();
         let es384_pub = pub_pem_from_signer(&es384_signer);
 
-        let envelope = build_test_envelope(b"multi-sig-digest", b"manifest");
+        let manifest = b"manifest";
+        let digest = suit_digest_bstr(manifest);
+        let envelope = build_test_envelope(&digest, manifest);
         let signed_once = sign_envelope(&envelope, &es256_signer).unwrap();
         let signed_twice = sign_envelope(&signed_once, &es384_signer).unwrap();
 

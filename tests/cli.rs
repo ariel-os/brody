@@ -417,8 +417,8 @@ fn provided_key_source_rejects_hsm_pin_env() {
 fn verifies_signed_envelope_end_to_end() {
     use p256::pkcs8::EncodePublicKey as _;
 
-    let digest = b"fixed-suit-digest-bstr-for-verify-cli-test".to_vec();
     let manifest = b"fixed-manifest-bytes".to_vec();
+    let digest = suit_digest_bstr(&manifest);
     let envelope_bytes = build_test_envelope(&digest, &manifest);
 
     let signer = brody::Signer::from_pem(ES256_PKCS8_PEM, brody::Algorithm::Es256).unwrap();
