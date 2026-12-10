@@ -23,14 +23,14 @@ path = "src/main.rs"
 [dependencies]
 ciborium = "0.2.2"
 hex = "0.4.3"
-p256 = { version = "0.13", features = ["ecdsa", "pem"] }
-p384 = { version = "0.13", features = ["ecdsa", "pem"] }
-signature = "2.2"
-elliptic-curve = { version = "0.13", features = ["pem"] }
-clap = { version = "4.6.7", features = ["derive"] }
+p256 = { version = "0.14", features = ["ecdsa", "pem"] }
+p384 = { version = "0.14", features = ["ecdsa", "pem"] }
+signature = "3"
+elliptic-curve = { version = "0.14", features = ["pem"] }
+clap = { version = "4.6.10", features = ["derive"] }
 cryptoki = "0.12.1"
 rpassword = "7"
 secrecy = "0.10.3"
-sha2 = "0.10"
+sha2 = "0.11.3"
 toml = "1.2.1"
 ciborium-ll = "0.2"
