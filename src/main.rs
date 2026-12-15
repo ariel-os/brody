@@ -23,7 +23,13 @@ struct Args {
     input: PathBuf,
     #[arg(long, short = 'o', value_name = "PATH")]
     output: PathBuf,
-    #[arg(long = "alg", short = 'a', value_enum, value_name = "ALGORITHM")]
+    #[arg(
+        long = "alg",
+        short = 'a',
+        value_enum,
+        value_name = "ALGORITHM",
+        default_value = "es384"
+    )]
     algorithm: CliAlgorithm,
     #[arg(
         long = "key-source",

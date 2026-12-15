@@ -16,9 +16,9 @@ use crate::error::Error;
 /// Which curve/algorithm to sign with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Algorithm {
-    /// ES256 (COSE alg -7), NIST P-256.
+    /// ES256 (COSE alg -7), NIST P-256. Supported but not recommended; prefer ES384.
     Es256,
-    /// ES384 (COSE alg -35), NIST P-384.
+    /// ES384 (COSE alg -35), NIST P-384. Recommended for signing.
     Es384,
 }
 

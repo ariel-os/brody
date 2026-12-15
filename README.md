@@ -4,7 +4,8 @@ Signs a SUIT_Envelope CBOR file (as produced by
 [taylor](https://github.com/ariel-os/taylor) or any spec-conformant SUIT encoder) by adding
 a `COSE_Sign1` authentication block over its existing digest.
 
-Supports ECDSA ES256 (NIST P-256) and ES384 (NIST P-384).
+Supports ECDSA ES384 (NIST P-384) and ES256 (NIST P-256). ES256 remains supported but
+is no longer recommended; use ES384.
 
 ## Status
 
@@ -13,12 +14,14 @@ Implemented and tested — see [assets/DESIGN.md](assets/DESIGN.md) for the full
 ## Usage
 
 ```bash
-cargo run -- --input envelope.cbor --output signed.cbor --alg es256 --key private-key.pem
+cargo run -- --input envelope.cbor --output signed.cbor --key private-key.pem
 ```
 
-`--alg` accepts `es256` or `es384`. `--key-source` accepts `provided` or `hsm` and defaults
-to `provided`. With `provided`, supply a private key either as a PEM file via `--key <path>`
-(PKCS8 or SEC1) or as raw scalar bytes in hex via `--key-hex <hex>`.
+`--alg` accepts `es256` or `es384` and defaults to `es384`. Use a P-384 key with the
+default; existing P-256 keys require the explicit `--alg es256` option. `--key-source`
+accepts `provided` or `hsm` and defaults to `provided`. With `provided`, supply a private
+key either as a PEM file via `--key <path>` (PKCS8 or SEC1) or as raw scalar bytes in hex
+via `--key-hex <hex>`.
 
 ### HSM usage
 
@@ -85,7 +88,7 @@ softhsm2-util \
   --pin 1234
 ```
 
-Generate an `EC:prime256v1` keypair on that token:
+Generate an `EC:secp384r1` keypair on that token:
 
 ```bash
 pkcs11-tool \
@@ -94,8 +97,8 @@ pkcs11-tool \
   --login \
   --pin 1234 \
   --keypairgen \
-  --key-type EC:prime256v1 \
-  --label "BrodyDemoES256" \
+  --key-type EC:secp384r1 \
+  --label "BrodyDemoES384" \
   --id 01 \
   --usage-sign
 ```
@@ -107,7 +110,7 @@ labels, ID, and user PIN used above:
 module = "/usr/lib/softhsm/libsofthsm2.so"
 pin = "1234"
 token-label = "BrodyDemoToken"
-key-label = "BrodyDemoES256"
+key-label = "BrodyDemoES384"
 key-id = "01"
 ```
 
@@ -117,7 +120,7 @@ Then sign a SUIT manifest with the CLI, replacing the input path with your manif
 cargo run -- \
   --input path/to/envelope.cbor \
   --output signed.cbor \
-  --alg es256 \
+  --alg es384 \
   --key-source hsm \
   --hsm-config hsm_config.toml
 ```
@@ -130,7 +133,7 @@ instead of shelling out to the CLI:
 ```rust
 use brody::{Algorithm, Signer};
 
-let signer = Signer::from_pem(pem_str, Algorithm::Es256)?;
+let signer = Signer::from_pem(pem_str, Algorithm::Es384)?;
 let signed_envelope = brody::sign_envelope(&envelope_bytes, &signer)?;
 ```
 
@@ -154,11 +157,11 @@ cargo test
 To manually exercise the CLI against a real envelope:
 
 ```bash
-# generate a throwaway P-256 test key
-openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > test-key.pem
+# generate a throwaway P-384 test key
+openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > test-key.pem
 
 # sign an envelope file
-cargo run -- --input path/to/envelope.cbor --output signed.cbor --alg es256 --key test-key.pem
+cargo run -- --input path/to/envelope.cbor --output signed.cbor --key test-key.pem
 
 # inspect the result
 xxd signed.cbor | head
